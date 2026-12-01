@@ -4,7 +4,9 @@
 
 ## Overview
 
-**Pons Launch Tool** is a production TypeScript Telegram bot (`Node.js >= 20`, ESM, `grammY` + `viem` + `zod`) for launching tokens on the **Pons V2 Factory** (`0x7eD598BcEf8bd9Edd8C97A195C6d13f40801EC7e`, default on **Robinhood Chain Mainnet**, chain ID `4663`) using an atomic, locally pre-signed **2-Wallet EIP-7702 Auto-Revoke + Fund + Burst Launch** race engine, Pinata IPFS logo uploads, and an AES-256-GCM encrypted shared workspace (`data/store.json`).
+**Pons Launch Tool** is a production TypeScript Telegram bot (`Node.js >= 20`, ESM, `grammY` + `viem` + `zod`) supporting dual launchpads:
+1. **Pons V2 Factory** (`0x7eD598BcEf8bd9Edd8C97A195C6d13f40801EC7e`, **Robinhood Chain Mainnet**, chain ID `4663`, native `ETH`) using an atomic, locally pre-signed **2-Wallet EIP-7702 Auto-Revoke + Fund + Burst Launch** race engine.
+2. **Montra Markets** (`LaunchFactory` `0x38D3ef3A06D18fA3286Fb5dEAfe611be725fcD15`, **Elysium Mainnet**, chain ID `99901`, native `HYPE`) supporting **Direct Elysium RPC** (`2-Wallet EIP-7702 Auto-Revoke + Fund + Burst Launch`, Elysium `HYPE` only) plus an optional **HyperEVM Inbox `0x03` Atomic Batch** fallback (`0xce59f8B65ad41C9DAE4c07A0571a39824bD92cff` on Chain ID `999`), live `/api/config` pool resolution, and Montra Free Metadata API + Pinata IPFS fallback, backed by an AES-256-GCM encrypted shared workspace (`data/store.json`).
 
 **HIGH-SENSITIVITY PRODUCTION SYSTEM**: This bot stores encrypted Sponsor and Target EVM private keys and executes irreversible on-chain token launches and ETH funding transfers. Treat all restarts, storage operations, and config edits with maximum caution.
 
@@ -25,13 +27,15 @@
       2. `signedFund` (Type `0x02` EIP-1559, Sponsor nonce `sn0 + 1` -> Target `fundWei`)
       3. `signedLaunch` (Type `0x02` EIP-1559, Target nonce `n0 + 1` -> Factory `launchToken` with `value = launchFee`)
       Broadcasts `signedRevoke`, fires `signedFund` concurrently with a bounded burst loop (`MAX_BURST_INFLIGHT = 10`, `MAX_BURST_WALL_MS = 15_000`) sending `signedLaunch` until accepted or `already known`, checks mempool fallback via `getTransaction(expectedLaunchHash)`, and waits for receipt.
-  - `client.ts`, `abi.ts`: Standard & low-latency burst `viem` `PublicClient` builders and `PONS_FACTORY_ABI`.
+  - `client.ts`, `abi.ts`: Standard & low-latency burst `viem` `PublicClient` builders (ETH & HYPE chain definitions) and `PONS_FACTORY_ABI`.
+  - `montraAbi.ts`, `montraLauncher.ts`: Montra `LaunchFactory`/`LaunchpadRegistry`/`LaunchLens`/`HyperEVM Inbox` ABIs, Arbitrum Nitro `0x03` L2 batch encoder/decoder (`encodeNitroL2Batch`/`decodeNitroL2Batch`), Direct Elysium RPC 2-wallet engine, HyperEVM Inbox fallback, and `TokenLaunched` log decoding.
 - **Encrypted Shared Storage (`src/storage/`)**:
   - `crypto.ts`: AES-256-GCM (`v1:<ivHex>:<tagHex>:<cipherHex>`) with 12-byte IV, 16-byte tag, raw 32-byte key (if 64-hex) or `scryptSync` (`N=65536`, domain salt `pons-launch-tool:aes-256-gcm:v1`).
-  - `store.ts`: `BotStore` persists `data/store.json` using serialized `writeQueue` + atomic temp-file/rename writes. All authorized users share `users.shared` with per-field GCM AAD binding (`v1:shared:<field>` for `sponsorPk`, `targetPk`, `pinataJwt`). Auto-migrates legacy per-user profiles on startup.
-- **Media & Telegram Handlers (`src/services/pinata.ts`, `src/bot/`)**:
-  - `pinata.ts`: Magic-byte image sniffer (`sniffImageMime` allowing only PNG/JPEG/GIF/WebP up to 10 MB; rejects spoofed HTML/SVG/JS), `testPinataAuth`, `uploadImageBufferToPinata`.
-  - `bot/handlers/`: `auth.ts` (private-chat + allowlist), `access.ts` (immutable Root Owner-only user management), `launch.ts` (enforces non-empty explicit `creatorFeeRecipient != zeroAddress && != targetAddress`, workspace-wide launch lock), `wallets.ts`, `token.ts`, `settings.ts`, `menu.ts`.
+  - `store.ts`: `BotStore` persists `data/store.json` using serialized `writeQueue` + atomic temp-file/rename writes. All authorized users share `users.shared` with isolated per-field GCM AAD binding (`v1:shared:sponsorPk`, `v1:shared:targetPk`, `v1:shared:montraSponsorPk`, `v1:shared:montraTargetPk`, `v1:shared:pinataJwt`). Auto-migrates legacy v1 profiles without mutating existing credentials.
+- **Media & Telegram Handlers (`src/services/{pinata,montraMetadata}.ts`, `src/bot/`)**:
+  - `pinata.ts`: Magic-byte image sniffer (`sniffImageMime` allowing only PNG/JPEG/GIF/WebP up to 10 MB; rejects spoofed HTML/SVG/JS), `testPinataAuth`, `uploadImageBufferToPinata`, `uploadJsonToPinata`.
+  - `montraMetadata.ts`: Cached `/api/config` catalog fetcher/resolver, `uploadImageToMontra` (`<= 2 MB`), `uploadMetadataJsonToMontra`, and `prepareMontraMetadataUri` (with Pinata fallback).
+  - `bot/handlers/`: `auth.ts` (private-chat + allowlist), `access.ts` (immutable Root Owner-only user management), `launch.ts` (dual-launchpad simulation/confirm/launch with workspace-wide lock), `montra.ts` (Montra Pool/Fee/Anti-Snipe/Supply/FeeRoute/FirstBuy/Settings/Wallet handlers), `wallets.ts`, `token.ts`, `settings.ts`, `menu.ts`.
 
 ## Runtime & Deployment
 

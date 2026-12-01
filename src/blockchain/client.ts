@@ -10,14 +10,21 @@ export function buildClientCacheKey(network: NetworkSettings): string {
 }
 
 export function buildViemChain(network: NetworkSettings): Chain {
+  const isHypeChain = network.chainId === 99901 || network.chainId === 999;
   return defineChain({
     id: network.chainId,
     name: network.chainName,
-    nativeCurrency: {
-      name: 'Ether',
-      symbol: 'ETH',
-      decimals: 18,
-    },
+    nativeCurrency: isHypeChain
+      ? {
+          name: 'HYPE',
+          symbol: 'HYPE',
+          decimals: 18,
+        }
+      : {
+          name: 'Ether',
+          symbol: 'ETH',
+          decimals: 18,
+        },
     rpcUrls: {
       default: {
         http: [network.rpcUrl],

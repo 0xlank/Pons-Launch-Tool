@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Hex } from 'viem';
 import {
+  createDefaultMontraSettings,
   createDefaultUserSettings,
   createEmptyTokenDraft,
   createEmptyTokenSocials,
@@ -11,6 +12,8 @@ import type {
   AuthorizedUserEntry,
   BotStoreData,
   EnvBootstrapDefaults,
+  LaunchpadId,
+  MontraSettings,
   PartialDecryptedWallets,
   TokenDraft,
   TokenPreset,
@@ -40,7 +43,12 @@ export interface BotStoreOptions {
   bootstrapDefaults?: EnvBootstrapDefaults;
 }
 
-type SecretFieldName = 'sponsorPk' | 'targetPk' | 'pinataJwt';
+type SecretFieldName =
+  | 'sponsorPk'
+  | 'targetPk'
+  | 'pinataJwt'
+  | 'montraSponsorPk'
+  | 'montraTargetPk';
 
 function deepClone<T>(value: T): T {
   return structuredClone(value);
@@ -95,8 +103,10 @@ export class BotStore {
     userId = SHARED_PROFILE_ID,
   ): UserProfile {
     const defaults = createDefaultUserSettings(this.bootstrapDefaults);
+    const montraDefaults = createDefaultMontraSettings(this.bootstrapDefaults);
     const emptyDraft = createEmptyTokenDraft();
     const rawSettings = rawProfile?.settings;
+    const rawMontraSettings = rawProfile?.montraSettings;
     const rawDraft = rawProfile?.tokenDraft;
     const now = utcNow();
 
@@ -120,10 +130,14 @@ export class BotStore {
           }))
       : [];
 
+    const activeLaunchpad: LaunchpadId =
+      rawProfile?.activeLaunchpad === 'montra' ? 'montra' : 'pons';
+
     return {
       userId,
       createdAt: typeof rawProfile?.createdAt === 'string' ? rawProfile.createdAt : now,
       updatedAt: typeof rawProfile?.updatedAt === 'string' ? rawProfile.updatedAt : now,
+      activeLaunchpad,
       settings: {
         network: { ...defaults.network, ...(rawSettings?.network ?? {}) },
         contract: { ...defaults.contract, ...(rawSettings?.contract ?? {}) },
@@ -137,6 +151,22 @@ export class BotStore {
           : {}),
         ...(typeof rawProfile?.wallets?.targetPkEnc === 'string'
           ? { targetPkEnc: rawProfile.wallets.targetPkEnc }
+          : {}),
+      },
+      montraSettings: {
+        network: { ...montraDefaults.network, ...(rawMontraSettings?.network ?? {}) },
+        hyperEvm: { ...montraDefaults.hyperEvm, ...(rawMontraSettings?.hyperEvm ?? {}) },
+        contract: { ...montraDefaults.contract, ...(rawMontraSettings?.contract ?? {}) },
+        pool: { ...montraDefaults.pool, ...(rawMontraSettings?.pool ?? {}) },
+        fee: { ...montraDefaults.fee, ...(rawMontraSettings?.fee ?? {}) },
+        execution: { ...montraDefaults.execution, ...(rawMontraSettings?.execution ?? {}) },
+      },
+      montraWallets: {
+        ...(typeof rawProfile?.montraWallets?.sponsorPkEnc === 'string'
+          ? { sponsorPkEnc: rawProfile.montraWallets.sponsorPkEnc }
+          : {}),
+        ...(typeof rawProfile?.montraWallets?.targetPkEnc === 'string'
+          ? { targetPkEnc: rawProfile.montraWallets.targetPkEnc }
           : {}),
       },
       tokenDraft: {
@@ -723,23 +753,138 @@ export class BotStore {
     });
   }
 
+  async setActiveLaunchpad(_userId: number, launchpad: LaunchpadId): Promise<LaunchpadId> {
+    return this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      if (profile.activeLaunchpad === launchpad) {
+        return { result: profile.activeLaunchpad, changed: false };
+      }
+      profile.activeLaunchpad = launchpad;
+      profile.updatedAt = utcNow();
+      return { result: profile.activeLaunchpad, changed: true };
+    });
+  }
+
+  async updateMontraSettings(
+    _userId: number,
+    updater: (settings: MontraSettings) => MontraSettings | void,
+  ): Promise<MontraSettings> {
+    return this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      const working = deepClone(profile.montraSettings);
+      const updated = updater(working) ?? working;
+      profile.montraSettings = updated;
+      profile.updatedAt = utcNow();
+      return { result: deepClone(profile.montraSettings), changed: true };
+    });
+  }
+
+  async setMontraSponsorPrivateKey(_userId: number, privateKey: Hex): Promise<void> {
+    await this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      profile.montraWallets.sponsorPkEnc = encryptSecret(
+        privateKey,
+        this.encryptionKey,
+        buildSharedSecretAad('montraSponsorPk'),
+      );
+      profile.updatedAt = utcNow();
+      return { result: undefined, changed: true };
+    });
+  }
+
+  async clearMontraSponsorPrivateKey(_userId: number): Promise<void> {
+    await this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      delete profile.montraWallets.sponsorPkEnc;
+      profile.updatedAt = utcNow();
+      return { result: undefined, changed: true };
+    });
+  }
+
+  async setMontraTargetPrivateKey(_userId: number, privateKey: Hex): Promise<void> {
+    await this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      profile.montraWallets.targetPkEnc = encryptSecret(
+        privateKey,
+        this.encryptionKey,
+        buildSharedSecretAad('montraTargetPk'),
+      );
+      profile.updatedAt = utcNow();
+      return { result: undefined, changed: true };
+    });
+  }
+
+  async clearMontraTargetPrivateKey(_userId: number): Promise<void> {
+    await this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      delete profile.montraWallets.targetPkEnc;
+      profile.updatedAt = utcNow();
+      return { result: undefined, changed: true };
+    });
+  }
+
+  async clearAllMontraWallets(_userId: number): Promise<void> {
+    await this.mutateAndPersist((nextData) => {
+      const { profile } = this.getOrCreateSharedProfileIn(nextData);
+      delete profile.montraWallets.sponsorPkEnc;
+      delete profile.montraWallets.targetPkEnc;
+      profile.updatedAt = utcNow();
+      return { result: undefined, changed: true };
+    });
+  }
+
+  getDecryptedMontraWallets(_userId: number): PartialDecryptedWallets {
+    const profile = this.data.users[SHARED_PROFILE_KEY];
+    if (!profile) {
+      return {};
+    }
+
+    const result: PartialDecryptedWallets = {};
+    if (profile.montraWallets.sponsorPkEnc) {
+      result.sponsorPk = decryptSecret(
+        profile.montraWallets.sponsorPkEnc,
+        this.encryptionKey,
+        buildSharedSecretAad('montraSponsorPk'),
+      ) as Hex;
+    }
+    if (profile.montraWallets.targetPkEnc) {
+      result.targetPk = decryptSecret(
+        profile.montraWallets.targetPkEnc,
+        this.encryptionKey,
+        buildSharedSecretAad('montraTargetPk'),
+      ) as Hex;
+    }
+    return result;
+  }
+
   /**
    * Atomically resets sensitive per-launch credentials, creator fee recipient,
    * and active token draft fields while preserving network, contract, funding/tax,
    * execution tuning, IPFS/Pinata settings, saved presets, and root ACL.
+   *
+   * When scope is 'active' (default), resets only the active launchpad's wallets
+   * and creator fee recipient plus the shared token draft.
+   * When scope is 'all', resets both Pons and Montra wallets/recipients plus the draft.
    */
-  async resetLaunchData(_userId: number): Promise<UserProfile> {
+  async resetLaunchData(_userId: number, scope: 'active' | 'all' = 'active'): Promise<UserProfile> {
     return this.mutateAndPersist((nextData) => {
       const { profile } = this.getOrCreateSharedProfileIn(nextData);
 
-      // 1 & 2: Clear Sponsor PK and Target PK
-      delete profile.wallets.sponsorPkEnc;
-      delete profile.wallets.targetPkEnc;
+      const resetPons = scope === 'all' || profile.activeLaunchpad === 'pons';
+      const resetMontra = scope === 'all' || profile.activeLaunchpad === 'montra';
 
-      // 3: Clear creator fee recipient (preserve fundAmountEth and creatorTaxBps)
-      profile.settings.fee.creatorFeeRecipient = '';
+      if (resetPons) {
+        delete profile.wallets.sponsorPkEnc;
+        delete profile.wallets.targetPkEnc;
+        profile.settings.fee.creatorFeeRecipient = '';
+      }
 
-      // 4-8: Clear active token draft fields (logo, name, symbol, description, socials, customSalt)
+      if (resetMontra) {
+        delete profile.montraWallets.sponsorPkEnc;
+        delete profile.montraWallets.targetPkEnc;
+        profile.montraSettings.fee.creatorFeeRecipient = '';
+      }
+
       profile.tokenDraft = {
         name: '',
         symbol: '',

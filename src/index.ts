@@ -4,6 +4,7 @@ import { handleAccessPendingInput, registerAccessHandlers } from './bot/handlers
 import { createAuthMiddleware } from './bot/handlers/auth.js';
 import { registerLaunchHandlers } from './bot/handlers/launch.js';
 import { registerMenuHandlers } from './bot/handlers/menu.js';
+import { handleMontraPendingInput, registerMontraHandlers } from './bot/handlers/montra.js';
 import { handleSettingsPendingInput, registerSettingsHandlers } from './bot/handlers/settings.js';
 import { handleTokenPendingInput, registerTokenHandlers } from './bot/handlers/token.js';
 import { handleWalletPendingInput, registerWalletHandlers } from './bot/handlers/wallets.js';
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
   registerWalletHandlers(bot, store, session);
   registerTokenHandlers(bot, store, session);
   registerSettingsHandlers(bot, store, session, env.bootstrapDefaults);
+  registerMontraHandlers(bot, store, session, env.bootstrapDefaults);
   registerAccessHandlers(bot, store, session);
   registerLaunchHandlers(bot, store, session);
 
@@ -99,6 +101,9 @@ async function main(): Promise<void> {
       return;
     }
     if (await handleWalletPendingInput(ctx, store, session, pending)) {
+      return;
+    }
+    if (await handleMontraPendingInput(ctx, store, session, pending)) {
       return;
     }
     if (await handleTokenPendingInput(ctx, store, session, pending, env.botToken)) {

@@ -538,7 +538,7 @@ export async function handleSettingsPendingInput(
     case 'set_creator_fee_recipient': {
       const parsed = parseEvmAddress(text, { allowZero: false });
       if (!parsed.ok) return fail(parsed.error);
-      const derived = deriveWalletAddresses(store, userId);
+      const derived = deriveWalletAddresses(store, userId, 'pons');
       if (
         derived.targetAddress &&
         derived.targetAddress.toLowerCase() === parsed.value.toLowerCase()

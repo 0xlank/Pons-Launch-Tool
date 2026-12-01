@@ -1,16 +1,18 @@
 # Pons Launch Tool
 
-A production TypeScript Telegram bot for launching tokens on the **Pons V2 Factory** using an atomic, pre-signed **2-Wallet EIP-7702 Auto-Revoke + Fund + Burst Launch** execution flow.
+A production TypeScript Telegram bot for launching tokens across **two launchpads** with a 1-tap inline switcher:
+- **Pons V2 Factory** on **Robinhood Mainnet** (Chain ID `4663`, native `ETH`) — Bonding Curve launch via **2-Wallet EIP-7702 Auto-Revoke + Fund + Burst Launch**.
+- **Montra Markets** on **Elysium Mainnet** (Chain ID `99901`, native `HYPE`) — Direct Uniswap v4 pool launch (`LaunchFactory.launch`) with **Direct Elysium RPC** (2-Wallet EIP-7702 Auto-Revoke + Fund + Burst Launch, requiring Elysium `HYPE` only) plus an optional **HyperEVM Inbox `0x03` Atomic Batch** fallback mode.
 
 ## Features
 
-- **2-Wallet EIP-7702 Auto-Revoke Race Engine**: Pre-signs all three transactions locally (EIP-7702 zero-address delegation revoke, Sponsor-to-Target funding, and Target `launchToken` call) before broadcasting a low-latency burst to outrun sweepers and delegation hijackers.
-- **Mandatory Explicit Creator Fee Recipient**: Creator fees are strictly routed to an explicitly configured EVM address (`creatorFeeRecipient`) that must never be empty, the zero address, or the compromised Target wallet.
-- **Pre-Flight Simulation**: Runs `simulateContract` and `estimateContractGas` using state overrides (`balance` + clean `code: "0x"`) to verify gas requirements, exact funding coverage, and predicted token/curve addresses before spending gas.
-- **Encrypted Persistent Storage**: Stores Sponsor private keys, Target private keys, and Pinata JWTs using authenticated **AES-256-GCM** encryption in an atomic JSON store (`data/store.json`) with serialized write locking.
-- **Pinata IPFS Media Upload**: Directly upload token logos from Telegram photos or image documents to Pinata IPFS, including single-message Quick Paste with image caption support.
-- **Owner-Only Dynamic Access Control & Shared Workspace**: Immutable Root Owners configured via `OWNER_TELEGRAM_IDS` can authorize or revoke other Telegram users dynamically via inline buttons. All authorized users share a single synchronized workspace (wallets, Pinata JWT, settings, token draft, and presets) protected by a workspace-wide launch lock, while access management stays strictly Owner-only.
-- **Scoped Launch Data Reset**: One-click reset clears sensitive launch credentials, creator fee recipient, and active token draft fields while preserving network, factory, gas tuning, Pinata credentials, presets, and access control lists.
+- **1-Tap Multi-Launchpad Switcher**: Switch between **Pons (Robinhood)** and **Montra (Elysium)** directly from the top row of the Main Menu. Every screen (Wallet, Settings, RPC Health, Simulation, and Launch) adapts cleanly to the active launchpad.
+- **2-Wallet EIP-7702 Auto-Revoke Race Engine**: Pre-signs all three transactions locally (EIP-7702 zero-address delegation revoke, Sponsor-to-Target funding, and Target factory launch call) before broadcasting a low-latency burst to outrun sweepers and delegation hijackers.
+- **Montra Dynamic Pool & Fee Pickers**: Live-syncs enabled rows from Montra's `/api/config` catalog and cross-verifies `LaunchFactory.getConfig(configId)` on-chain so operators pick **Quote Pair** (`HYPE`, `KNTQ`, `MONTRA`, etc.), **Fee Tier** (`1%–10%`), **Anti-Snipe Window** (`Off`, `5s–30m`), **Supply** (`1B–1Q`), **Creator Fee Route** (`Explicit Wallet`, `Holders Rewards 0x...0001`, or `Creator`), and optional **Atomic First Buy** with inline buttons.
+- **Isolated Wallets per Launchpad + Shared Drafts & Presets**: Stores Pons and Montra Sponsor/Target private keys separately using field-bound **AES-256-GCM** AADs (`v1:shared:<field>`), while sharing token drafts and presets across both launchpads.
+- **Montra Free Metadata API + Pinata IPFS**: In Montra mode, images (`<= 2 MB`) and launch JSON metadata upload automatically to Montra's free metadata API (auto-pinned to IPFS on launch) with automatic fallback to Pinata IPFS. In Pons mode, images upload directly to Pinata IPFS.
+- **Owner-Only Dynamic Access Control & Shared Workspace**: Immutable Root Owners configured via `OWNER_TELEGRAM_IDS` can authorize or revoke other Telegram users dynamically via inline buttons. All authorized users share a synchronized workspace protected by a workspace-wide launch lock.
+- **Scoped Launch Data Reset**: Choose to reset only the active launchpad's wallets/recipient and shared token draft, or reset both launchpads, while always preserving RPCs, settings, Pinata credentials, presets, and access control lists.
 
 ## Prerequisites
 
@@ -40,6 +42,8 @@ A production TypeScript Telegram bot for launching tokens on the **Pons V2 Facto
    | `CHAIN_NAME` | No | Optional bootstrap default chain name (defaults to `Robinhood`). |
    | `EXPLORER_URL` | No | Optional bootstrap default block explorer URL (defaults to `https://robin.etherscan.io`). |
    | `PINATA_GATEWAY` | No | Optional bootstrap default IPFS gateway base URL (defaults to `https://gateway.pinata.cloud/ipfs`). |
+   | `MONTRA_RPC_URL` | No | Optional bootstrap default Elysium RPC URL for Montra (defaults to `https://rpc.elysium.kinetiq.xyz`; supports private Alchemy endpoints). |
+   | `HYPEREVM_RPC_URL` | No | Optional bootstrap default HyperEVM RPC URL for the optional Inbox `0x03` batch fallback (defaults to `https://rpc.hyperliquid.xyz/evm`). |
 
 ### Obtaining a Bot Token & Telegram User ID
 

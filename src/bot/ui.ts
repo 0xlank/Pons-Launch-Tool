@@ -1,7 +1,12 @@
 import type { Context, InlineKeyboard } from 'grammy';
 import type { Address } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import {
+  fetchMontraConfigCatalog,
+  resolveMontraConfigRow,
+} from '../services/montraMetadata.js';
 import type { BotStore } from '../storage/store.js';
+import type { LaunchpadId } from '../types/domain.js';
 import { truncateText } from './parsers.js';
 import type { ReturnScreen } from './session.js';
 import {
@@ -9,6 +14,9 @@ import {
   buildFactorySettingsKeyboard,
   buildFeeSettingsKeyboard,
   buildMainMenuKeyboard,
+  buildMontraGasSettingsKeyboard,
+  buildMontraNetworkSettingsKeyboard,
+  buildMontraPoolMenuKeyboard,
   buildNetworkSettingsKeyboard,
   buildPinataSettingsKeyboard,
   buildPresetsMenuKeyboard,
@@ -23,6 +31,10 @@ import {
   formatFactorySettings,
   formatFeeSettings,
   formatMainMenu,
+  formatMontraGasSettings,
+  formatMontraNetworkSettings,
+  formatMontraPoolMenu,
+  formatMontraWalletMenu,
   formatNetworkSettings,
   formatPinataSettings,
   formatPresetsMenu,
@@ -36,9 +48,14 @@ import {
 export function deriveWalletAddresses(
   store: BotStore,
   userId: number,
+  launchpad?: LaunchpadId,
 ): { sponsorAddress?: Address; targetAddress?: Address } {
   try {
-    const wallets = store.getDecryptedWallets(userId);
+    const active = launchpad ?? store.getUserProfile(userId).activeLaunchpad;
+    const wallets =
+      active === 'montra'
+        ? store.getDecryptedMontraWallets(userId)
+        : store.getDecryptedWallets(userId);
     return {
       ...(wallets.sponsorPk ? { sponsorAddress: privateKeyToAccount(wallets.sponsorPk).address } : {}),
       ...(wallets.targetPk ? { targetAddress: privateKeyToAccount(wallets.targetPk).address } : {}),
@@ -117,24 +134,34 @@ export async function renderScreen(
 ): Promise<void> {
   const profile = store.getUserProfile(userId);
   const isOwner = store.isOwner(userId);
+  const active = profile.activeLaunchpad;
 
   switch (screen) {
     case 'main': {
-      const derived = deriveWalletAddresses(store, userId);
+      const derived = deriveWalletAddresses(store, userId, active);
       await safeEditOrReply(
         ctx,
         formatMainMenu(profile, derived, isOwner),
-        buildMainMenuKeyboard(),
+        buildMainMenuKeyboard(active),
         options,
       );
       return;
     }
     case 'wallets': {
-      const derived = deriveWalletAddresses(store, userId);
+      const derived = deriveWalletAddresses(store, userId, active);
+      if (active === 'montra') {
+        await safeEditOrReply(
+          ctx,
+          formatMontraWalletMenu(profile, undefined, derived),
+          buildWalletMenuKeyboard('montra'),
+          options,
+        );
+        return;
+      }
       await safeEditOrReply(
         ctx,
         formatWalletMenu(profile, undefined, derived),
-        buildWalletMenuKeyboard(),
+        buildWalletMenuKeyboard('pons'),
         options,
       );
       return;
@@ -142,7 +169,7 @@ export async function renderScreen(
     case 'token': {
       await safeEditOrReply(
         ctx,
-        formatTokenMenu(profile.tokenDraft, Boolean(profile.settings.ipfs.pinataJwtEnc)),
+        formatTokenMenu(profile.tokenDraft, Boolean(profile.settings.ipfs.pinataJwtEnc), active),
         buildTokenMenuKeyboard(),
         options,
       );
@@ -151,8 +178,8 @@ export async function renderScreen(
     case 'socials': {
       await safeEditOrReply(
         ctx,
-        formatSocialsMenu(profile.tokenDraft.socials),
-        buildSocialsMenuKeyboard(),
+        formatSocialsMenu(profile.tokenDraft.socials, active),
+        buildSocialsMenuKeyboard(active),
         options,
       );
       return;
@@ -169,8 +196,45 @@ export async function renderScreen(
     case 'settings': {
       await safeEditOrReply(
         ctx,
-        formatSettingsMenu(profile.settings, isOwner),
-        buildSettingsMenuKeyboard(isOwner),
+        formatSettingsMenu(profile.settings, isOwner, active, profile.montraSettings),
+        buildSettingsMenuKeyboard(isOwner, active),
+        options,
+      );
+      return;
+    }
+    case 'montra_pool': {
+      const mon = profile.montraSettings;
+      const catalog = await fetchMontraConfigCatalog(mon.contract.apiUrl).catch(() => undefined);
+      const resolved = catalog
+        ? resolveMontraConfigRow(
+            catalog,
+            mon.pool.quoteAddress,
+            mon.pool.totalFeePips,
+            mon.pool.earlyBuyFeeWindow,
+          )
+        : undefined;
+      await safeEditOrReply(
+        ctx,
+        formatMontraPoolMenu(mon, resolved),
+        buildMontraPoolMenuKeyboard(mon.pool, mon.fee.routeMode),
+        options,
+      );
+      return;
+    }
+    case 'montra_set_network': {
+      await safeEditOrReply(
+        ctx,
+        formatMontraNetworkSettings(profile.montraSettings),
+        buildMontraNetworkSettingsKeyboard(),
+        options,
+      );
+      return;
+    }
+    case 'montra_set_gas': {
+      await safeEditOrReply(
+        ctx,
+        formatMontraGasSettings(profile.montraSettings),
+        buildMontraGasSettingsKeyboard(profile.montraSettings.execution),
         options,
       );
       return;
@@ -224,8 +288,8 @@ export async function renderScreen(
       if (!isOwner) {
         await safeEditOrReply(
           ctx,
-          formatSettingsMenu(profile.settings, false),
-          buildSettingsMenuKeyboard(false),
+          formatSettingsMenu(profile.settings, false, active, profile.montraSettings),
+          buildSettingsMenuKeyboard(false, active),
           options,
         );
         return;

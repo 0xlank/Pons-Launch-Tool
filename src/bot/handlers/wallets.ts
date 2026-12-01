@@ -1,13 +1,14 @@
 import type { Bot, Context } from 'grammy';
 import { privateKeyToAccount } from 'viem/accounts';
 import { checkWalletsStatus, extractBlockchainError } from '../../blockchain/launcher.js';
+import { checkMontraWalletsStatus } from '../../blockchain/montraLauncher.js';
 import type { BotStore } from '../../storage/store.js';
 import {
   buildCancelInputKeyboard,
   buildWalletClearConfirmKeyboard,
   buildWalletMenuKeyboard,
 } from '../keyboards.js';
-import { escapeHtml, formatWalletMenu } from '../messages.js';
+import { escapeHtml, formatMontraWalletMenu, formatWalletMenu } from '../messages.js';
 import { parseEvmAddress, parsePrivateKey, truncateText } from '../parsers.js';
 import type { PendingInputState, SessionManager } from '../session.js';
 import {
@@ -36,21 +37,43 @@ export function registerWalletHandlers(
     await answerCallbackSafe(ctx, { text: 'Mengambil saldo & status EIP-7702...' });
 
     const profile = store.getUserProfile(userId);
+    const active = profile.activeLaunchpad;
+
+    if (active === 'montra') {
+      const wallets = store.getDecryptedMontraWallets(userId);
+      const derived = deriveWalletAddresses(store, userId, 'montra');
+      try {
+        const status = await checkMontraWalletsStatus(profile.montraSettings, wallets);
+        await safeEditOrReply(
+          ctx,
+          formatMontraWalletMenu(profile, status, derived),
+          buildWalletMenuKeyboard('montra'),
+        );
+      } catch (err: unknown) {
+        await safeEditOrReply(
+          ctx,
+          `${formatMontraWalletMenu(profile, undefined, derived)}\n\n⚠️ <b>Gagal refresh RPC:</b> <code>${escapeHtml(truncateText(extractBlockchainError(err), 600))}</code>`,
+          buildWalletMenuKeyboard('montra'),
+        );
+      }
+      return;
+    }
+
     const wallets = store.getDecryptedWallets(userId);
-    const derived = deriveWalletAddresses(store, userId);
+    const derived = deriveWalletAddresses(store, userId, 'pons');
 
     try {
       const status = await checkWalletsStatus(profile.settings.network, wallets);
       await safeEditOrReply(
         ctx,
         formatWalletMenu(profile, status, derived),
-        buildWalletMenuKeyboard(),
+        buildWalletMenuKeyboard('pons'),
       );
     } catch (err: unknown) {
       await safeEditOrReply(
         ctx,
         `${formatWalletMenu(profile, undefined, derived)}\n\n⚠️ <b>Gagal refresh RPC:</b> <code>${escapeHtml(truncateText(extractBlockchainError(err), 600))}</code>`,
-        buildWalletMenuKeyboard(),
+        buildWalletMenuKeyboard('pons'),
       );
     }
   });
@@ -128,12 +151,13 @@ export function registerWalletHandlers(
   bot.callbackQuery('wal:clear', async (ctx) => {
     const userId = ctx.from.id;
     session.clearPendingInput(userId);
+    const active = store.getUserProfile(userId).activeLaunchpad;
     await answerCallbackSafe(ctx);
-    await safeEditOrReply(
-      ctx,
-      '🗑️ <b>Konfirmasi Hapus Wallet</b>\n\nHapus Sponsor Private Key dan Target Private Key yang tersimpan?',
-      buildWalletClearConfirmKeyboard(),
-    );
+    const msg =
+      active === 'montra'
+        ? '🗑️ <b>Konfirmasi Hapus Wallet Montra</b>\n\nHapus Sponsor Private Key dan Target Private Key milik <b>Montra (Elysium)</b>? Wallet Pons (Robinhood) tidak terpengaruh.'
+        : '🗑️ <b>Konfirmasi Hapus Wallet Pons</b>\n\nHapus Sponsor Private Key dan Target Private Key milik <b>Pons (Robinhood)</b>?';
+    await safeEditOrReply(ctx, msg, buildWalletClearConfirmKeyboard(active));
   });
 
   bot.callbackQuery('wal:clear:yes', async (ctx) => {
@@ -146,9 +170,16 @@ export function registerWalletHandlers(
       return;
     }
 
-    await store.clearAllWallets(userId);
-    session.clearAllLaunchConfirmations();
-    await answerCallbackSafe(ctx, { text: '✅ Sponsor & Target wallet berhasil dihapus.' });
+    const active = store.getUserProfile(userId).activeLaunchpad;
+    if (active === 'montra') {
+      await store.clearAllMontraWallets(userId);
+      session.clearAllLaunchConfirmations();
+      await answerCallbackSafe(ctx, { text: '✅ Wallet Montra berhasil dihapus.' });
+    } else {
+      await store.clearAllWallets(userId);
+      session.clearAllLaunchConfirmations();
+      await answerCallbackSafe(ctx, { text: '✅ Sponsor & Target wallet Pons berhasil dihapus.' });
+    }
     await renderScreen(ctx, store, userId, 'wallets');
   });
 }
@@ -197,7 +228,7 @@ export async function handleWalletPendingInput(
       return true;
     }
 
-    const derived = deriveWalletAddresses(store, userId);
+    const derived = deriveWalletAddresses(store, userId, 'pons');
 
     if (
       pending.field === 'wallet_sponsor_pk' &&
@@ -266,7 +297,7 @@ export async function handleWalletPendingInput(
     return true;
   }
 
-  const derived = deriveWalletAddresses(store, userId);
+  const derived = deriveWalletAddresses(store, userId, 'pons');
   if (
     derived.targetAddress &&
     derived.targetAddress.toLowerCase() === parsedAddr.value.toLowerCase()

@@ -679,9 +679,10 @@ export function parseQuickPasteTemplate(raw: string): ParseResult<QuickPastePatc
         break;
       }
       case 'github':
-      case 'gh': {
+      case 'gh':
+      case 'extra': {
         const parsedSocial = parseSocialValue(normalizeClearable(rawVal));
-        if (!parsedSocial.ok) return { ok: false, error: `Baris github tidak valid: ${parsedSocial.error}` };
+        if (!parsedSocial.ok) return { ok: false, error: `Baris github/extra tidak valid: ${parsedSocial.error}` };
         socials.github = parsedSocial.value;
         patch.matchedFields.push('github');
         break;

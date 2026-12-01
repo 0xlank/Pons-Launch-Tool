@@ -68,6 +68,8 @@ const rawEnvSchema = z.object({
   CHAIN_NAME: z.string().optional(),
   EXPLORER_URL: z.string().optional(),
   PINATA_GATEWAY: z.string().optional(),
+  MONTRA_RPC_URL: z.string().optional(),
+  HYPEREVM_RPC_URL: z.string().optional(),
 });
 
 export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
@@ -103,6 +105,8 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
   const rpcUrl = normalizeOptionalHttpUrl(data.RPC_URL, false);
   const explorerUrl = normalizeOptionalHttpUrl(data.EXPLORER_URL, true);
   const pinataGateway = normalizeOptionalHttpUrl(data.PINATA_GATEWAY, true);
+  const montraRpcUrl = normalizeOptionalHttpUrl(data.MONTRA_RPC_URL, false);
+  const hyperEvmRpcUrl = normalizeOptionalHttpUrl(data.HYPEREVM_RPC_URL, false);
   const chainName = data.CHAIN_NAME && data.CHAIN_NAME.trim() !== '' ? data.CHAIN_NAME.trim() : undefined;
 
   return {
@@ -116,6 +120,8 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppEnv {
       ...(chainName ? { chainName } : {}),
       ...(explorerUrl ? { explorerUrl } : {}),
       ...(pinataGateway ? { pinataGateway } : {}),
+      ...(montraRpcUrl ? { montraRpcUrl } : {}),
+      ...(hyperEvmRpcUrl ? { hyperEvmRpcUrl } : {}),
     },
   };
 }

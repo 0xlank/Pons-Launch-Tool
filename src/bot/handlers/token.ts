@@ -1,5 +1,9 @@
 import type { Bot, Context } from 'grammy';
 import {
+  MAX_MONTRA_IMAGE_BYTES,
+  uploadImageToMontra,
+} from '../../services/montraMetadata.js';
+import {
   ALLOWED_IMAGE_MIME_TYPES,
   downloadTelegramFile,
   MAX_PINATA_IMAGE_BYTES,
@@ -103,6 +107,11 @@ export function registerTokenHandlers(
   });
 
   bot.callbackQuery('tok:edit:logo', async (ctx) => {
+    const active = store.getUserProfile(ctx.from.id).activeLaunchpad;
+    const uploadDesc =
+      active === 'montra'
+        ? '• Atau kirim <b>Foto / Dokumen gambar</b> (PNG/JPG/WebP/GIF, maks 2 MB) untuk upload otomatis gratis ke <b>Montra Metadata API</b> (auto-pin IPFS saat launch).'
+        : '• Atau kirim <b>Foto / Dokumen gambar</b> (PNG/JPG/WebP/GIF, maks 10 MB) untuk upload otomatis ke <b>Pinata IPFS</b>.';
     await promptField(
       ctx,
       'token_logo',
@@ -111,8 +120,8 @@ export function registerTokenHandlers(
         '🖼️ <b>Edit Logo Token</b>',
         '',
         'Pilih salah satu cara:',
-        '• Kirim <b>URL gambar</b> (contoh: <code>https://.../logo.png</code>)',
-        '• Atau kirim <b>Foto / Dokumen gambar</b> (PNG/JPG/WebP/GIF, maks 10 MB) untuk upload otomatis ke Pinata IPFS.',
+        '• Kirim <b>URL gambar</b> (contoh: <code>https://.../logo.png</code> atau <code>ipfs://...</code>)',
+        uploadDesc,
         '• <i>Bonus:</i> Anda juga bisa menyertakan Quick Paste di caption foto.',
       ].join('\n'),
     );
@@ -243,7 +252,10 @@ async function handleImageUpload(
   store: BotStore,
   botToken: string,
   userId: number,
-): Promise<{ ok: true; cid: string; url: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; provider: 'montra' | 'pinata'; cid?: string; url: string }
+  | { ok: false; error: string }
+> {
   const message = ctx.message;
   if (!message) {
     return { ok: false, error: 'Pesan tidak valid.' };
@@ -286,8 +298,11 @@ async function handleImageUpload(
     return { ok: false, error: 'Tidak ada gambar ditemukan.' };
   }
 
+  const profile = store.getUserProfile(userId);
   const jwt = store.getDecryptedPinataJwt(userId);
-  if (!jwt) {
+  const isMontra = profile.activeLaunchpad === 'montra';
+
+  if (!isMontra && !jwt) {
     return {
       ok: false,
       error:
@@ -295,8 +310,11 @@ async function handleImageUpload(
     };
   }
 
-  const profile = store.getUserProfile(userId);
-  const statusMsg = await ctx.reply('⏳ Mengunduh gambar dan mengunggah ke Pinata IPFS...');
+  const statusMsg = await ctx.reply(
+    isMontra
+      ? '⏳ Mengunduh gambar dan mengunggah ke Montra Metadata API...'
+      : '⏳ Mengunduh gambar dan mengunggah ke Pinata IPFS...',
+  );
 
   try {
     const tgFile = await ctx.api.getFile(fileId);
@@ -307,11 +325,35 @@ async function handleImageUpload(
       throw new Error('Telegram file_path is unavailable');
     }
     const bytes = await downloadTelegramFile(botToken, tgFile.file_path);
+
+    if (isMontra) {
+      if (bytes.byteLength <= MAX_MONTRA_IMAGE_BYTES) {
+        try {
+          const uploaded = await uploadImageToMontra(bytes, profile.montraSettings.contract.apiUrl);
+          try {
+            await ctx.api.deleteMessage(ctx.chat!.id, statusMsg.message_id);
+          } catch {
+            // Ignore delete error
+          }
+          return { ok: true, provider: 'montra', url: uploaded.uri };
+        } catch (montraErr: unknown) {
+          if (!jwt) {
+            throw montraErr;
+          }
+          // Fall back to Pinata if Montra API is temporarily unavailable/rate-limited
+        }
+      } else if (!jwt) {
+        throw new Error(
+          'Ukuran gambar > 2 MB (batas Montra API). Kompres gambar ≤ 2 MB atau pasang Pinata JWT sebagai fallback.',
+        );
+      }
+    }
+
     const uploaded = await uploadImageBufferToPinata(
       bytes,
       filename,
       mimeType,
-      jwt,
+      jwt!,
       profile.settings.ipfs.pinataGateway,
     );
 
@@ -321,7 +363,7 @@ async function handleImageUpload(
       // Ignore delete error
     }
 
-    return { ok: true, cid: uploaded.cid, url: uploaded.url };
+    return { ok: true, provider: 'pinata', cid: uploaded.cid, url: uploaded.url };
   } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     const safeMsg = truncateText(
@@ -333,7 +375,12 @@ async function handleImageUpload(
     } catch {
       // Ignore
     }
-    return { ok: false, error: `Gagal upload ke Pinata IPFS: ${safeMsg}` };
+    return {
+      ok: false,
+      error: isMontra
+        ? `Gagal upload logo Montra: ${safeMsg}`
+        : `Gagal upload ke Pinata IPFS: ${safeMsg}`,
+    };
   }
 }
 
@@ -393,8 +440,13 @@ export async function handleTokenPendingInput(
 
     session.clearPendingInput(userId);
     session.clearAllLaunchConfirmations();
+    const providerTitle =
+      uploadResult.provider === 'montra'
+        ? 'Montra Metadata API (auto-pin IPFS)'
+        : 'Pinata IPFS';
+    const cidLine = uploadResult.cid ? `\n• CID: <code>${escapeHtml(uploadResult.cid)}</code>` : '';
     await ctx.reply(
-      `✅ <b>Logo berhasil diunggah ke IPFS!</b>\n• CID: <code>${escapeHtml(uploadResult.cid)}</code>\n• URL: <code>${escapeHtml(uploadResult.url)}</code>${captionSummary}`,
+      `✅ <b>Logo berhasil diunggah ke ${providerTitle}!</b>${cidLine}\n• URI: <code>${escapeHtml(uploadResult.url)}</code>${captionSummary}`,
       { parse_mode: 'HTML' },
     );
     await renderScreen(ctx, store, userId, 'token', { forceReply: true });

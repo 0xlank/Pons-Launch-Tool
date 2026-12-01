@@ -1,10 +1,26 @@
 import { randomBytes } from 'node:crypto';
 import type { Address, Hex } from 'viem';
+import type { LaunchpadId } from '../types/domain.js';
 
 export type PendingInputField =
   | 'wallet_sponsor_pk'
   | 'wallet_target_pk'
   | 'wallet_creator_fee_recipient'
+  | 'montra_wallet_sponsor_pk'
+  | 'montra_wallet_target_pk'
+  | 'montra_creator_fee_recipient'
+  | 'montra_pool_supply'
+  | 'montra_pool_first_buy'
+  | 'montra_set_rpc_url'
+  | 'montra_set_explorer_url'
+  | 'montra_set_hyper_rpc_url'
+  | 'montra_set_fund_amount'
+  | 'montra_set_gas_price_mult'
+  | 'montra_set_gas_limit_mult'
+  | 'montra_set_priority_fee'
+  | 'montra_set_launch_retries'
+  | 'montra_set_retry_interval'
+  | 'montra_set_receipt_timeout'
   | 'token_name'
   | 'token_symbol'
   | 'token_logo'
@@ -55,7 +71,10 @@ export type ReturnScreen =
   | 'set_fee'
   | 'set_speed'
   | 'set_pinata'
-  | 'set_access';
+  | 'set_access'
+  | 'montra_pool'
+  | 'montra_set_network'
+  | 'montra_set_gas';
 
 export interface PendingInputState {
   field: PendingInputField;
@@ -68,14 +87,20 @@ export interface PendingInputState {
 
 export interface LaunchConfirmationSnapshot {
   confirmId: string;
+  launchpad: LaunchpadId;
   userId: number;
   chatId?: number;
   salt: Hex;
   predictedToken: Address;
-  predictedCurve: Address;
+  predictedCurve?: Address;
+  predictedPoolId?: Hex;
+  configId?: bigint;
+  metadataURI?: string;
+  firstBuyWei?: bigint;
+  includeRevoke?: boolean;
   launchFeeWei: bigint;
   fundWei: bigint;
-  creatorFeeRecipient: Address;
+  creatorFeeRecipient?: Address;
   createdAt: number;
   expiresAt: number;
 }

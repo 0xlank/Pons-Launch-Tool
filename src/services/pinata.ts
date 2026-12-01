@@ -1,5 +1,6 @@
 const PINATA_AUTH_URL = 'https://api.pinata.cloud/data/testAuthentication';
 const PINATA_PIN_FILE_URL = 'https://api.pinata.cloud/pinning/pinFileToIPFS';
+const PINATA_PIN_JSON_URL = 'https://api.pinata.cloud/pinning/pinJSONToIPFS';
 const REQUEST_TIMEOUT_MS = 15_000;
 
 export const MAX_PINATA_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -222,6 +223,58 @@ export async function uploadImageBufferToPinata(
   const cid = parsed.IpfsHash?.trim();
   if (!cid) {
     throw new Error('Pinata response did not include an IpfsHash');
+  }
+
+  const normalizedGateway = gatewayUrl.trim().replace(/\/+$/, '');
+  return {
+    cid,
+    url: `${normalizedGateway}/${cid}`,
+  };
+}
+
+export async function uploadJsonToPinata(
+  jsonContent: Record<string, unknown>,
+  name: string,
+  jwt: string,
+  gatewayUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PinataUploadResult> {
+  const cleanJwt = jwt.trim();
+  if (!cleanJwt) {
+    throw new Error('Pinata JWT is not configured');
+  }
+
+  const safeName = name.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 64) || 'metadata.json';
+  const response = await fetchImpl(PINATA_PIN_JSON_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cleanJwt}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      pinataMetadata: { name: safeName },
+      pinataContent: jsonContent,
+    }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  const bodyText = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `Pinata JSON upload failed (HTTP ${response.status}): ${(bodyText || response.statusText).slice(0, 300)}`,
+    );
+  }
+
+  let parsed: { IpfsHash?: string };
+  try {
+    parsed = JSON.parse(bodyText) as { IpfsHash?: string };
+  } catch {
+    throw new Error('Pinata returned a non-JSON response');
+  }
+
+  const cid = parsed.IpfsHash?.trim();
+  if (!cid) {
+    throw new Error('Pinata JSON response did not include an IpfsHash');
   }
 
   const normalizedGateway = gatewayUrl.trim().replace(/\/+$/, '');
